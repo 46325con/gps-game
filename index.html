@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>GPS Monster Survival RPG - Seamless Area Load</title>
+  <title>GPS Monster Survival RPG</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
@@ -44,7 +44,7 @@
     #btn-loot.ready { background: #d32f2f; color: white; animation: pulse 1s infinite; }
     #btn-inv { background: #37474f; color: white; flex: 1; }
     @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.02); } 100% { transform: scale(1); } }
-    #log { font-size: 11px; color: #aaa; height: 52px; overflow-y: auto; margin-top: 6px; background: #111; padding: 4px 6px; border-radius: 4px; }
+    #log { font-size: 11px; color: #aaa; height: 56px; overflow-y: auto; margin-top: 6px; background: #111; padding: 4px 6px; border-radius: 4px; }
 
     /* モーダル共通 */
     .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.88); z-index: 1000; padding: 16px; flex-direction: column; justify-content: center; }
@@ -117,7 +117,7 @@
     <button id="btn-loot" disabled>探索不可（範囲内＆向き一致）</button>
     <button id="btn-inv">🎒 所持品 (<span id="inv-count">0</span>)</button>
   </div>
-  <div id="log">ログ: 「サバイバル開始」を押してください</div>
+  <div id="log">ログ: 「サバイバル開始」を押してください（地図タップでテスト移動可）</div>
 </div>
 
 <!-- ステータス詳細モーダル -->
@@ -177,82 +177,29 @@
 </div>
 
 <script>
-  const SAVE_KEY = 'gps_monster_survival_v6';
-  const SPOT_COOLDOWN_MS = 30 * 60 * 1000; // 30分
-  const AREA_RELOAD_DISTANCE_M = 300; // 300m移動で新エリア追加読み込み
+  const SAVE_KEY = 'gps_monster_survival_v7';
+  const SPOT_COOLDOWN_MS = 30 * 60 * 1000;
+  const AREA_RELOAD_DISTANCE_M = 300;
 
-  // --- 状態異常マスター定義 ---
   const AILMENT_INFO = {
     poison: { name: '☠️ 猛毒', desc: '移動中5秒ごとにHPが2減少' },
     charm:  { name: '💘 魅了', desc: '脚が重く逃走必要距離が1.5倍に増加' },
     curse:  { name: '🩸 吸血の呪い', desc: '食料によるHP・ST回復量が半減' }
   };
 
-  // --- 10種類の生物マスターデータ ---
   const MONSTER_TYPES = [
-    {
-      key: 'zombie', name: 'ゾンビの群れ', color: '#ff1744',
-      dayWeight: 30, nightWeight: 18,
-      minCount: 4, maxCount: 9, hpPerUnit: 2, atk: 2.5, fleeDist: 35, exp: 30,
-      trait: '特性: 群れで押し寄せる（聖水などの聖属性も有効）'
-    },
-    {
-      key: 'slime', name: 'アシッドスライム', color: '#00e5ff',
-      dayWeight: 22, nightWeight: 10,
-      minCount: 2, maxCount: 4, hpPerUnit: 6, atk: 3, fleeDist: 30, exp: 35,
-      trait: '特性: 物理攻撃を半減。強酸液で「猛毒」状態にすることがある'
-    },
-    {
-      key: 'kobold', name: 'コボルト斥候隊', color: '#a1887f',
-      dayWeight: 20, nightWeight: 12,
-      minCount: 3, maxCount: 6, hpPerUnit: 3, atk: 3, fleeDist: 40, exp: 40,
-      trait: '特性: 連携が素早く、逃げ切るのに40m移動が必要'
-    },
-    {
-      key: 'goblin', name: 'ゴブリン盗賊団', color: '#76ff03',
-      dayWeight: 18, nightWeight: 12,
-      minCount: 3, maxCount: 6, hpPerUnit: 3, atk: 2.5, fleeDist: 35, exp: 40,
-      trait: '特性: 反撃時にバッグから食料や薬を盗むことがある！'
-    },
-    {
-      key: 'harpy', name: 'ハーピーの群れ', color: '#e040fb',
-      dayWeight: 6, nightWeight: 10,
-      minCount: 2, maxCount: 3, hpPerUnit: 5, atk: 5, fleeDist: 50, exp: 55,
-      trait: '特性: 上空から追跡してくる！逃走に50mの移動が必要'
-    },
-    {
-      key: 'ogre', name: '狂暴なオーガ', color: '#ff6d00',
-      dayWeight: 2, nightWeight: 8,
-      minCount: 1, maxCount: 1, hpPerUnit: 28, atk: 18, fleeDist: 35, exp: 85,
-      trait: '特性: 圧倒的な怪力を持つ巨鬼。強力な武器がないと危険！'
-    },
-    {
-      key: 'golem', name: 'ロックゴーレム', color: '#b0bec5',
-      dayWeight: 2, nightWeight: 6,
-      minCount: 1, maxCount: 1, hpPerUnit: 35, atk: 15, fleeDist: 25, exp: 90,
-      trait: '特性: 岩の装甲。攻撃するたび武器の耐久度が2倍減る'
-    },
-    {
-      key: 'manticore', name: 'マンティコア', color: '#d50000',
-      dayWeight: 0, nightWeight: 6,
-      minCount: 1, maxCount: 1, hpPerUnit: 40, atk: 20, fleeDist: 45, exp: 110,
-      trait: '【夜限定】猛毒の尾を持つ魔獣。反撃で3分間の「猛毒」を付与！'
-    },
-    {
-      key: 'succubus', name: 'サキュバス', color: '#ff4081',
-      dayWeight: 0, nightWeight: 10,
-      minCount: 1, maxCount: 2, hpPerUnit: 18, atk: 10, fleeDist: 45, exp: 75,
-      trait: '【夜限定】魅了の霧でSTを吸い取り、3分間の「魅了(移動鈍化)」を付与！'
-    },
-    {
-      key: 'vampire', name: 'ヴァンパイア・ロード', color: '#b71c1c',
-      dayWeight: 0, nightWeight: 8,
-      minCount: 1, maxCount: 1, hpPerUnit: 36, atk: 16, fleeDist: 50, exp: 130,
-      trait: '【夜限定】吸血でHPを回復し、4分間の「吸血の呪い」を付与（火炎・聖水が弱点）'
-    }
+    { key: 'zombie', name: 'ゾンビの群れ', color: '#ff1744', dayWeight: 30, nightWeight: 18, minCount: 4, maxCount: 9, hpPerUnit: 2, atk: 2.5, fleeDist: 35, exp: 30, trait: '特性: 群れで押し寄せる（聖水などの聖属性も有効）' },
+    { key: 'slime', name: 'アシッドスライム', color: '#00e5ff', dayWeight: 22, nightWeight: 10, minCount: 2, maxCount: 4, hpPerUnit: 6, atk: 3, fleeDist: 30, exp: 35, trait: '特性: 物理攻撃を半減。強酸液で「猛毒」状態にすることがある' },
+    { key: 'kobold', name: 'コボルト斥候隊', color: '#a1887f', dayWeight: 20, nightWeight: 12, minCount: 3, maxCount: 6, hpPerUnit: 3, atk: 3, fleeDist: 40, exp: 40, trait: '特性: 連携が素早く、逃げ切るのに40m移動が必要' },
+    { key: 'goblin', name: 'ゴブリン盗賊団', color: '#76ff03', dayWeight: 18, nightWeight: 12, minCount: 3, maxCount: 6, hpPerUnit: 3, atk: 2.5, fleeDist: 35, exp: 40, trait: '特性: 反撃時にバッグから食料や薬を盗むことがある！' },
+    { key: 'harpy', name: 'ハーピーの群れ', color: '#e040fb', dayWeight: 6, nightWeight: 10, minCount: 2, maxCount: 3, hpPerUnit: 5, atk: 5, fleeDist: 50, exp: 55, trait: '特性: 上空から追跡してくる！逃走に50mの移動が必要' },
+    { key: 'ogre', name: '狂暴なオーガ', color: '#ff6d00', dayWeight: 2, nightWeight: 8, minCount: 1, maxCount: 1, hpPerUnit: 28, atk: 18, fleeDist: 35, exp: 85, trait: '特性: 圧倒的な怪力を持つ巨鬼。強力な武器がないと危険！' },
+    { key: 'golem', name: 'ロックゴーレム', color: '#b0bec5', dayWeight: 2, nightWeight: 6, minCount: 1, maxCount: 1, hpPerUnit: 35, atk: 15, fleeDist: 25, exp: 90, trait: '特性: 岩の装甲。攻撃するたび武器の耐久度が2倍減る' },
+    { key: 'manticore', name: 'マンティコア', color: '#d50000', dayWeight: 0, nightWeight: 6, minCount: 1, maxCount: 1, hpPerUnit: 40, atk: 20, fleeDist: 45, exp: 110, trait: '【夜限定】猛毒の尾を持つ魔獣。反撃で3分間の「猛毒」を付与！' },
+    { key: 'succubus', name: 'サキュバス', color: '#ff4081', dayWeight: 0, nightWeight: 10, minCount: 1, maxCount: 2, hpPerUnit: 18, atk: 10, fleeDist: 45, exp: 75, trait: '【夜限定】魅了の霧でSTを吸い取り、3分間の「魅了(移動鈍化)」を付与！' },
+    { key: 'vampire', name: 'ヴァンパイア・ロード', color: '#b71c1c', dayWeight: 0, nightWeight: 8, minCount: 1, maxCount: 1, hpPerUnit: 36, atk: 16, fleeDist: 50, exp: 130, trait: '【夜限定】吸血でHPを回復し、4分間の「吸血の呪い」を付与（火炎・聖水が弱点）' }
   ];
 
-  // --- ドロップアイテムテーブル ---
   const LOOT_TABLE = {
     food: [
       { name: '缶詰のシチュー', type: 'food', healHp: 30, healSt: 20 },
@@ -292,33 +239,28 @@
     ]
   };
 
-  // --- デフォルトプレイヤー状態 ---
   const defaultPlayer = {
-    level: 1,
-    exp: 0,
-    totalWalkedMeters: 0,
-    totalKills: 0,
-    hp: 100, maxHp: 100,
-    stamina: 100, maxStamina: 100,
+    level: 1, exp: 0, totalWalkedMeters: 0, totalKills: 0,
+    hp: 100, maxHp: 100, stamina: 100, maxStamina: 100,
     equippedWeaponUid: 2,
     inventory: [
       { uid: 1, name: '非常用クラッカー', type: 'food', healHp: 20, healSt: 30 },
       { uid: 2, name: '木の棒', type: 'weapon', power: 3, durability: 8 },
       { uid: 3, name: '携帯用解毒薬', type: 'cure', cures: ['poison'], healHp: 10, healSt: 10, desc: '猛毒を治療する薬' }
     ],
-    lootedSpots: {},
-    ailments: {}
+    lootedSpots: {}, ailments: {}
   };
 
   let player = loadSaveData();
   let userLat = null, userLon = null, userHeading = 0;
   let lastRecordedLat = null, lastRecordedLon = null;
-  let lastScanLat = null, lastScanLon = null; // エリアスキャン基準座標
+  let lastScanLat = null, lastScanLon = null;
   let isScanningArea = false;
+  let loopsStarted = false;
 
   let map, playerMarker, reachCircle, headingLine;
   let spots = [];
-  let loadedSpotIds = new Set(); // 施設重複登録防止用IDセット
+  let loadedSpotIds = new Set();
   let nearestSpot = null;
   let enemies = [];
   let activeCombat = null;
@@ -326,18 +268,9 @@
   let timeOverride = 'auto';
   let currentPeriod = 'day';
 
-  // --- レベル・成長計算ロジック ---
-  function getNextLevelExp(lv) {
-    return 100 + (lv - 1) * 60;
-  }
-
-  function getSearchReachMeters() {
-    return 10 + (player.level - 1) * 1.5;
-  }
-
-  function getStrengthBonus() {
-    return Math.floor((player.level - 1) / 3);
-  }
+  function getNextLevelExp(lv) { return 100 + (lv - 1) * 60; }
+  function getSearchReachMeters() { return 10 + (player.level - 1) * 1.5; }
+  function getStrengthBonus() { return Math.floor((player.level - 1) / 3); }
 
   function gainExp(amount, reasonText) {
     if (amount <= 0) return;
@@ -362,7 +295,6 @@
     } else if (reasonText) {
       addLog(`✨ ${reasonText} (+${amount} EXP)`);
     }
-
     updateStatusUI();
   }
 
@@ -377,12 +309,8 @@
     document.getElementById('prof-kills').textContent = `${player.totalKills} 討伐`;
     document.getElementById('profile-modal').classList.add('active');
   }
+  function closeProfileModal() { document.getElementById('profile-modal').classList.remove('active'); }
 
-  function closeProfileModal() {
-    document.getElementById('profile-modal').classList.remove('active');
-  }
-
-  // --- 施設クールダウン＆リスポーン管理 ---
   function formatRemainingTime(ms) {
     const totalSec = Math.max(0, Math.ceil(ms / 1000));
     const min = Math.floor(totalSec / 60);
@@ -393,10 +321,7 @@
   function isSpotOnCooldown(spotId) {
     const respawnAt = player.lootedSpots[spotId];
     if (!respawnAt) return false;
-    if (Date.now() >= respawnAt) {
-      delete player.lootedSpots[spotId];
-      return false;
-    }
+    if (Date.now() >= respawnAt) { delete player.lootedSpots[spotId]; return false; }
     return true;
   }
 
@@ -411,7 +336,6 @@
   setInterval(() => {
     const now = Date.now();
     let changed = false;
-
     spots.forEach(s => {
       const respawnAt = player.lootedSpots[s.id];
       if (respawnAt) {
@@ -429,40 +353,24 @@
         }
       }
     });
-
-    if (changed) {
-      saveGameData();
-      updateTargetStatus();
-    }
+    if (changed) { saveGameData(); updateTargetStatus(); }
   }, 1000);
 
-  // --- 状態異常管理関数 ---
   function inflictAilment(key, durationSec) {
     const expireAt = Date.now() + durationSec * 1000;
-    if (!player.ailments[key] || player.ailments[key] < expireAt) {
-      player.ailments[key] = expireAt;
-    }
-    updateAilmentUI();
-    saveGameData();
+    if (!player.ailments[key] || player.ailments[key] < expireAt) player.ailments[key] = expireAt;
+    updateAilmentUI(); saveGameData();
   }
 
   function hasAilment(key) {
     if (!player.ailments[key]) return false;
-    if (Date.now() >= player.ailments[key]) {
-      delete player.ailments[key];
-      return false;
-    }
+    if (Date.now() >= player.ailments[key]) { delete player.ailments[key]; return false; }
     return true;
   }
 
   function cureAilments(keys) {
     let curedAny = false;
-    keys.forEach(k => {
-      if (player.ailments[k]) {
-        delete player.ailments[k];
-        curedAny = true;
-      }
-    });
+    keys.forEach(k => { if (player.ailments[k]) { delete player.ailments[k]; curedAny = true; } });
     updateAilmentUI();
     return curedAny;
   }
@@ -471,47 +379,32 @@
     const bar = document.getElementById('ailment-bar');
     const now = Date.now();
     const activeList = [];
-
     for (const key of Object.keys(player.ailments)) {
       const remMs = player.ailments[key] - now;
-      if (remMs <= 0) {
-        delete player.ailments[key];
-      } else {
+      if (remMs <= 0) delete player.ailments[key];
+      else {
         const sec = Math.ceil(remMs / 1000);
-        const min = Math.floor(sec / 60);
-        const remSec = String(sec % 60).padStart(2, '0');
-        activeList.push(`${AILMENT_INFO[key].name} (${min}:${remSec})`);
+        activeList.push(`${AILMENT_INFO[key].name} (${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')})`);
       }
     }
-
     if (activeList.length > 0) {
       bar.classList.add('active');
       bar.textContent = `状態異常: ${activeList.join(' / ')}`;
-    } else {
-      bar.classList.remove('active');
-    }
+    } else bar.classList.remove('active');
   }
 
   setInterval(() => {
     const hadAny = Object.keys(player.ailments).length > 0;
-    if (hasAilment('poison')) {
-      if (player.hp > 1) {
-        player.hp = Math.max(1, player.hp - 2);
-        addLog('☠️ 猛毒が体を蝕む… (HP -2)');
-        updateStatusUI();
-      }
+    if (hasAilment('poison') && player.hp > 1) {
+      player.hp = Math.max(1, player.hp - 2);
+      addLog('☠️ 猛毒が体を蝕む… (HP -2)');
+      updateStatusUI();
     }
-    if (hadAny) {
-      updateAilmentUI();
-      saveGameData();
-    }
+    if (hadAny) { updateAilmentUI(); saveGameData(); }
   }, 5000);
 
-  setInterval(() => {
-    if (Object.keys(player.ailments).length > 0) updateAilmentUI();
-  }, 1000);
+  setInterval(() => { if (Object.keys(player.ailments).length > 0) updateAilmentUI(); }, 1000);
 
-  // --- 時間帯管理 ---
   function getTimePeriod() {
     if (timeOverride !== 'auto') return timeOverride;
     const hour = new Date().getHours();
@@ -558,7 +451,6 @@
     updateTimeEnvironment(true);
   }
 
-  // --- セーブ＆ロード ---
   function loadSaveData() {
     try {
       const raw = localStorage.getItem(SAVE_KEY);
@@ -580,16 +472,12 @@
   function saveGameData() {
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify({
-        level: player.level,
-        exp: player.exp,
-        totalWalkedMeters: player.totalWalkedMeters,
-        totalKills: player.totalKills,
+        level: player.level, exp: player.exp,
+        totalWalkedMeters: player.totalWalkedMeters, totalKills: player.totalKills,
         hp: player.hp, maxHp: player.maxHp,
         stamina: player.stamina, maxStamina: player.maxStamina,
         equippedWeaponUid: player.equippedWeaponUid,
-        inventory: player.inventory,
-        lootedSpots: player.lootedSpots,
-        ailments: player.ailments
+        inventory: player.inventory, lootedSpots: player.lootedSpots, ailments: player.ailments
       }));
     } catch (e) { console.error(e); }
   }
@@ -612,6 +500,20 @@
     attribution: '&copy; OpenStreetMap & CartoDB'
   }).addTo(map);
 
+  // デバッグ用：地図をタップ（クリック）するとその位置へ擬似移動＆最寄り施設の方角を向く
+  map.on('click', (e) => {
+    if (!loopsStarted) startGameLoops();
+    document.getElementById('btn-start').style.display = 'none';
+    document.getElementById('action-controls').style.display = 'flex';
+    handlePosition({ coords: { latitude: e.latlng.lat, longitude: e.latlng.lng } });
+    // PCなどコンパスがない環境でもテストできるよう、最寄り施設の方角へ自動補正
+    if (nearestSpot) {
+      userHeading = Math.round(calcBearing(userLat, userLon, nearestSpot.lat, nearestSpot.lon));
+      document.getElementById('heading-val').textContent = userHeading;
+      updateTargetStatus();
+    }
+  });
+
   function addLog(msg) {
     const logEl = document.getElementById('log');
     logEl.innerHTML = `<div>> ${msg}</div>` + logEl.innerHTML;
@@ -626,20 +528,13 @@
     document.getElementById('reach-val').textContent = reach.toFixed(1);
 
     const wp = getEquippedWeapon();
-    if (wp) {
-      document.getElementById('ui-wp').textContent = `${wp.name}(攻${wp.power + strBonus}/耐${wp.durability})`;
-    } else {
-      document.getElementById('ui-wp').textContent = `素手(攻${1 + strBonus})`;
-    }
+    document.getElementById('ui-wp').textContent = wp
+      ? `${wp.name}(攻${wp.power + strBonus}/耐${wp.durability})`
+      : `素手(攻${1 + strBonus})`;
 
     const nextExp = getNextLevelExp(player.level);
-    const pct = Math.min(100, (player.exp / nextExp) * 100);
-    document.getElementById('exp-bar-fill').style.width = `${pct}%`;
-
-    if (reachCircle) {
-      reachCircle.setRadius(reach);
-    }
-
+    document.getElementById('exp-bar-fill').style.width = `${Math.min(100, (player.exp / nextExp) * 100)}%`;
+    if (reachCircle) reachCircle.setRadius(reach);
     document.getElementById('inv-count').textContent = player.inventory.length;
     updateAilmentUI();
     saveGameData();
@@ -648,12 +543,19 @@
   updateTimeEnvironment(false);
   updateStatusUI();
 
-  // --- センサー起動 ---
+  function startGameLoops() {
+    if (loopsStarted) return;
+    loopsStarted = true;
+    setInterval(moveEnemies, 3000);
+    setInterval(() => updateTimeEnvironment(true), 60000);
+  }
+
+  // --- センサー起動（タイムアウト・詳細診断付き） ---
   document.getElementById('btn-start').addEventListener('click', async () => {
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
       try {
         const res = await DeviceOrientationEvent.requestPermission();
-        if (res !== 'granted') alert('コンパスの許可が必要です');
+        if (res !== 'granted') addLog('⚠️ コンパスの許可が拒否されました');
       } catch (e) { console.error(e); }
     }
 
@@ -661,17 +563,22 @@
     window.addEventListener('deviceorientation', handleOrientation, true);
 
     if ('geolocation' in navigator) {
-      navigator.geolocation.watchPosition(handlePosition, err => {
-        addLog('GPSエラー: ' + err.message);
-      }, { enableHighAccuracy: true, maximumAge: 1000 });
-
       document.getElementById('btn-start').style.display = 'none';
       document.getElementById('action-controls').style.display = 'flex';
-      addLog('監視開始！300m移動するごとに新エリアを自動スキャンします');
-      setInterval(moveEnemies, 3000);
-      setInterval(() => updateTimeEnvironment(true), 60000);
+      addLog('📡 GPSの現在地を測位中...（屋内等で進まない場合は地図をタップでも開始できます）');
+
+      navigator.geolocation.watchPosition(handlePosition, err => {
+        const reasons = {
+          1: '位置情報の利用が拒否されています（スマホの設定でブラウザの位置情報を許可してください）',
+          2: '電波状況が悪く位置を特定できません（窓際・屋外で試すか地図をタップしてください）',
+          3: 'GPS測位がタイムアウトしました（窓際・屋外で試すか地図をタップしてください）'
+        };
+        addLog('❌ GPSエラー: ' + (reasons[err.code] || err.message));
+      }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+
+      startGameLoops();
     } else {
-      alert('GPS非対応ブラウザです');
+      addLog('❌ このブラウザはGPSに非対応です（地図タップでプレイ可能）');
     }
   });
 
@@ -691,15 +598,12 @@
     userLat = pos.coords.latitude;
     userLon = pos.coords.longitude;
 
-    // 歩行距離の計測と経験値加算
     if (lastRecordedLat !== null && lastRecordedLon !== null) {
       const stepDist = calcDistance(lastRecordedLat, lastRecordedLon, userLat, userLon);
       if (stepDist >= 1.5 && stepDist <= 80) {
         player.totalWalkedMeters += stepDist;
         const earnedExp = Math.floor(stepDist);
-        if (earnedExp >= 1) {
-          gainExp(earnedExp, null);
-        }
+        if (earnedExp >= 1) gainExp(earnedExp, null);
         lastRecordedLat = userLat;
         lastRecordedLon = userLon;
       }
@@ -709,6 +613,7 @@
     }
 
     if (!playerMarker) {
+      addLog('✅ 現在地を捕捉しました！');
       playerMarker = L.circleMarker([userLat, userLon], {
         radius: 7, color: '#00e676', fillColor: '#00e676', fillOpacity: 1
       }).addTo(map);
@@ -724,12 +629,10 @@
       if (reachCircle) reachCircle.setLatLng([userLat, userLon]);
     }
 
-    // 初回エリア読み込み
     if (!initialized) {
       initialized = true;
       triggerAreaScan(userLat, userLon, true);
     } else if (lastScanLat !== null && !isScanningArea) {
-      // 基準地点からの移動距離をチェック（300m以上でエリア自動更新）
       const distFromLastScan = calcDistance(lastScanLat, lastScanLon, userLat, userLon);
       const rem = Math.max(0, Math.round(AREA_RELOAD_DISTANCE_M - distFromLastScan));
       document.getElementById('area-rem-val').textContent = rem;
@@ -747,7 +650,6 @@
     }
   }
 
-  // --- エリアスキャン実行（初回 ＆ 300m移動ごとの追加読み込み） ---
   async function triggerAreaScan(lat, lon, isInitial) {
     isScanningArea = true;
     lastScanLat = lat;
@@ -758,10 +660,7 @@
       addLog(`🗺️ 300m移動達成！新エリアの施設と魔物をスキャン中...`);
     }
 
-    // 1. 周辺600mの施設を追加取得（既存IDは重複スキップ）
     await fetchNearbySpots(lat, lon, 600, isInitial);
-
-    // 2. 離れすぎた古い魔物(650m以上遠方)を整理し、新エリアに魔物を追加スポーン
     cleanupFarEnemies(lat, lon, 650);
     const spawnCount = isInitial
       ? (currentPeriod === 'night' ? 14 : 10)
@@ -783,9 +682,8 @@
     });
   }
 
-  // --- 周辺施設スキャン（重複除外付き） ---
   async function fetchNearbySpots(lat, lon, radius, isInitial) {
-    if (isInitial) addLog(`半径${radius}mの施設・薬局・教会をスキャン中...`);
+    if (isInitial) addLog(`🔍 半径${radius}mの施設・薬局・教会をスキャン中...`);
     const query = `
       [out:json][timeout:15];
       (
@@ -801,12 +699,12 @@
     `;
     try {
       const res = await fetch('https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       let addedCount = 0;
 
       data.elements.forEach(el => {
-        if (loadedSpotIds.has(el.id)) return; // すでに読み込み済みの施設はスキップ
-
+        if (loadedSpotIds.has(el.id)) return;
         const sLat = el.lat || (el.center && el.center.lat);
         const sLon = el.lon || (el.center && el.center.lon);
         if (!sLat || !sLon) return;
@@ -817,13 +715,9 @@
         const onCooldown = isSpotOnCooldown(el.id);
 
         const spotObj = {
-          id: el.id,
-          name: tags.name || info.defaultName,
-          lat: sLat, lon: sLon,
-          type: info.type,
-          lootKey: info.lootKey,
-          baseColor: info.color,
-          looted: onCooldown
+          id: el.id, name: tags.name || info.defaultName,
+          lat: sLat, lon: sLon, type: info.type,
+          lootKey: info.lootKey, baseColor: info.color, looted: onCooldown
         };
 
         const displayColor = spotObj.looted ? '#555' : spotObj.baseColor;
@@ -836,13 +730,13 @@
       });
 
       if (isInitial) {
-        addLog(`${addedCount}件の補給・治療スポットを発見！`);
+        addLog(`📍 ${addedCount}件の補給・治療スポットを発見！`);
       } else {
         addLog(`✨ 新エリアで ${addedCount}件 の施設と新たな魔物を発見！`);
       }
       updateTargetStatus();
     } catch (e) {
-      addLog('施設データの取得に失敗しました（次の移動で再試行します）');
+      addLog(`⚠️ 施設データの取得に失敗しました (${e.message})`);
     }
   }
 
@@ -878,14 +772,8 @@
 
     spots.forEach(s => {
       const d = calcDistance(userLat, userLon, s.lat, s.lon);
-      if (d < minAnyDist) {
-        minAnyDist = d;
-        nearestAnySpot = s;
-      }
-      if (!s.looted && d < minAvailDist) {
-        minAvailDist = d;
-        nearestSpot = s;
-      }
+      if (d < minAnyDist) { minAnyDist = d; nearestAnySpot = s; }
+      if (!s.looted && d < minAvailDist) { minAvailDist = d; nearestSpot = s; }
     });
 
     const target = nearestSpot || nearestAnySpot;
@@ -929,7 +817,6 @@
     }
   }
 
-  // 物資探索
   document.getElementById('btn-loot').addEventListener('click', () => {
     if (!nearestSpot) return;
     nearestSpot.looted = true;
@@ -950,7 +837,6 @@
     updateTargetStatus();
   });
 
-  // --- インベントリ ---
   document.getElementById('btn-inv').addEventListener('click', openInventory);
 
   function openInventory() {
@@ -996,16 +882,13 @@
     document.getElementById('inv-modal').classList.add('active');
   }
 
-  function closeInventory() {
-    document.getElementById('inv-modal').classList.remove('active');
-  }
+  function closeInventory() { document.getElementById('inv-modal').classList.remove('active'); }
 
   function equipWeapon(uid) {
     player.equippedWeaponUid = uid;
     const wp = getEquippedWeapon();
     if (wp) addLog(`「${wp.name}」を装備した`);
-    updateStatusUI();
-    openInventory();
+    updateStatusUI(); openInventory();
   }
 
   function useCureItem(uid) {
@@ -1017,10 +900,8 @@
       if (item.healSt) player.stamina = Math.min(player.maxStamina, player.stamina + item.healSt);
       if (player.equippedWeaponUid === item.uid) player.equippedWeaponUid = null;
       player.inventory.splice(idx, 1);
-
       addLog(`✨「${item.name}」を使用！${cured ? '状態異常が浄化された！' : '体力が回復した'}`);
-      updateStatusUI();
-      openInventory();
+      updateStatusUI(); openInventory();
     }
   }
 
@@ -1031,17 +912,14 @@
       const mult = hasAilment('curse') ? 0.5 : 1.0;
       const hHp = Math.floor(item.healHp * mult);
       const hSt = Math.floor(item.healSt * mult);
-
       player.hp = Math.min(player.maxHp, player.hp + hHp);
       player.stamina = Math.min(player.maxStamina, player.stamina + hSt);
       player.inventory.splice(idx, 1);
       addLog(`「${item.name}」を使用（HP+${hHp}, ST+${hSt}）${mult < 1 ? '※呪いで半減' : ''}`);
-      updateStatusUI();
-      openInventory();
+      updateStatusUI(); openInventory();
     }
   }
 
-  // --- モンスター出現・徘徊・戦闘 ---
   function pickMonsterType() {
     const isNight = (currentPeriod === 'night');
     const weights = MONSTER_TYPES.map(m => isNight ? m.nightWeight : m.dayWeight);
@@ -1066,20 +944,13 @@
 
       const marker = L.circle([eLat, eLon], {
         radius: mType.maxCount === 1 ? 12 : 16,
-        color: mType.color,
-        fillColor: mType.color,
-        fillOpacity: 0.45
+        color: mType.color, fillColor: mType.color, fillOpacity: 0.45
       }).addTo(map).bindPopup(`<b>${mType.name}</b><br>${count > 1 ? count + '体の群れ' : '単体魔物'} (討伐:+${mType.exp}EXP)`);
 
       enemies.push({
-        id: Date.now() + Math.random(),
-        type: mType,
-        lat: eLat, lon: eLon,
-        count: count,
-        hp: totalHp,
-        maxHp: totalHp,
-        marker,
-        cooldownUntil: 0
+        id: Date.now() + Math.random(), type: mType,
+        lat: eLat, lon: eLon, count: count, hp: totalHp, maxHp: totalHp,
+        marker, cooldownUntil: 0
       });
     }
   }
@@ -1091,7 +962,6 @@
       let speedScale = 0.00008;
       if (e.type.key === 'golem') speedScale = 0.00003;
       if (['harpy', 'kobold', 'vampire'].includes(e.type.key)) speedScale = 0.00013;
-
       e.lat += (Math.random() - 0.5) * speedScale;
       e.lon += (Math.random() - 0.5) * speedScale;
       e.marker.setLatLng([e.lat, e.lon]);
@@ -1104,8 +974,7 @@
     const now = Date.now();
     for (const e of enemies) {
       if (e.hp <= 0 || now < e.cooldownUntil) continue;
-      const dist = calcDistance(userLat, userLon, e.lat, e.lon);
-      if (dist <= 15) {
+      if (calcDistance(userLat, userLon, e.lat, e.lon) <= 15) {
         startCombat(e);
         break;
       }
@@ -1132,7 +1001,6 @@
     } else {
       document.getElementById('e-status').textContent = `HP: ${e.hp} / ${e.maxHp}`;
     }
-
     document.getElementById('flee-req').textContent = getRequiredFleeDistance(e);
   }
 
@@ -1211,26 +1079,22 @@
       inflictAilment('poison', 180);
       logLines.push(`🦂 毒針の追撃！3分間の【猛毒】状態になった！`);
     }
-
     if (e.type.key === 'slime' && Math.random() < 0.4) {
       inflictAilment('poison', 120);
       logLines.push(`🧪 強酸液を浴び、2分間の【猛毒】状態になった！`);
     }
-
     if (e.type.key === 'vampire') {
       const heal = Math.floor(enemyDmg * 0.6);
       e.hp = Math.min(e.maxHp, e.hp + heal);
       inflictAilment('curse', 240);
       logLines.push(`🧛 血を吸われHPを${heal}回復された！さらに【吸血の呪い】を受けた！`);
     }
-
     if (e.type.key === 'succubus') {
       const drain = Math.min(player.stamina, 15);
       player.stamina -= drain;
       inflictAilment('charm', 180);
       logLines.push(`💋 魅了の口づけでSTを${drain}奪われた！`);
     }
-
     if (e.type.key === 'goblin' && Math.random() < 0.35) {
       const stealIdx = player.inventory.findIndex(i => i.type === 'food' || i.type === 'cure');
       if (stealIdx !== -1) {
